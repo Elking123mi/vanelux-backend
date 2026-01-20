@@ -19,6 +19,7 @@ import jwt
 from dotenv import load_dotenv
 from supabase import create_client, Client
 from passlib.context import CryptContext
+import stripe
 
 # ==============================================================================
 # CONFIGURACIÓN
@@ -29,6 +30,10 @@ SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 SECRET_KEY = os.getenv("SECRET_KEY", "vanelux_secret_key_2025")
 ALGORITHM = "HS256"
+STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY")
+
+# Configurar Stripe
+stripe.api_key = STRIPE_SECRET_KEY
 
 # Clientes
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
@@ -312,6 +317,93 @@ async def get_booking(booking_id: int, user_id: int = Depends(get_current_user))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Error fetching booking: {str(e)}"
+        )
+
+# ==============================================================================
+# STRIPE PAYMENTS
+# ==============================================================================
+
+class PaymentIntentRequest(BaseModel):
+    amount: float  # Monto en dólares
+    currency: str = "usd"
+    booking_id: Optional[int] = None
+    customer_email: Optional[str] = None
+
+@app.post("/api/create-payment-intent")
+async def create_payment_intent(payment_request: PaymentIntentRequest):
+    """
+    Crea un Payment Intent de Stripe para procesar el pago.
+    """
+    try:
+        # Convertir dólares a centavos (Stripe usa centavos)
+        amount_cents = int(payment_request.amount * 100)
+        
+        # Crear Payment Intent
+        intent = stripe.PaymentIntent.create(
+            amount=amount_cents,
+            currency=payment_request.currency,
+            automatic_payment_methods={"enabled": True},
+            metadata={
+                "booking_id": str(payment_request.booking_id) if payment_request.booking_id else "guest",
+                "customer_email": payment_request.customer_email or "guest@vanelux.com"
+            }
+        )
+        
+        return {
+            "clientSecret": intent.client_secret,
+            "paymentIntentId": intent.id
+        }
+    
+    except stripe.error.StripeError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Stripe error: {str(e)}"
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error creating payment intent: {str(e)}"
+        )
+
+@app.post("/api/confirm-payment")
+async def confirm_payment(payment_intent_id: str, booking_id: Optional[int] = None):
+    """
+    Confirma el pago y actualiza el estado de la reserva.
+    """
+    try:
+        # Verificar el estado del Payment Intent
+        intent = stripe.PaymentIntent.retrieve(payment_intent_id)
+        
+        if intent.status == "succeeded":
+            # Si hay booking_id, actualizar el estado
+            if booking_id:
+                supabase.table("vlx_bookings").update({
+                    "status": "confirmed",
+                    "payment_status": "paid",
+                    "payment_intent_id": payment_intent_id,
+                    "updated_at": datetime.utcnow().isoformat()
+                }).eq("id", booking_id).execute()
+            
+            return {
+                "success": True,
+                "message": "Payment confirmed successfully",
+                "payment_intent_id": payment_intent_id
+            }
+        else:
+            return {
+                "success": False,
+                "message": f"Payment status: {intent.status}"
+            }
+    
+    except stripe.error.StripeError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Stripe error: {str(e)}"
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error confirming payment: {str(e)}"
         )
 
 # ==============================================================================
