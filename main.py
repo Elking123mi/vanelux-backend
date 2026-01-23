@@ -329,7 +329,7 @@ class PaymentIntentRequest(BaseModel):
     booking_id: Optional[int] = None
     customer_email: Optional[str] = None
 
-@app.post("/api/create-payment-intent")
+@app.post("/api/v1/create-payment-intent")
 async def create_payment_intent(payment_request: PaymentIntentRequest):
     """
     Crea un Payment Intent de Stripe para procesar el pago.
@@ -365,7 +365,7 @@ async def create_payment_intent(payment_request: PaymentIntentRequest):
             detail=f"Error creating payment intent: {str(e)}"
         )
 
-@app.post("/api/confirm-payment")
+@app.post("/api/v1/confirm-payment")
 async def confirm_payment(payment_intent_id: str, booking_id: Optional[int] = None):
     """
     Confirma el pago y actualiza el estado de la reserva.
