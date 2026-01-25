@@ -20,6 +20,7 @@ from dotenv import load_dotenv
 from supabase import create_client, Client
 from passlib.context import CryptContext
 import stripe
+import email_service
 
 # ==============================================================================
 # CONFIGURACIÓN
@@ -86,6 +87,18 @@ class BookingCreate(BaseModel):
     duration_text: Optional[str] = None
     service_type: Optional[str] = "standard"
     is_scheduled: bool = True
+    customer_email: Optional[str] = None
+    customer_name: Optional[str] = None
+
+class PaymentIntentRequest(BaseModel):
+    amount: float
+    currency: str = "usd"
+    booking_id: Optional[int] = None
+    customer_email: Optional[str] = None
+
+class PaymentConfirmRequest(BaseModel):
+    payment_intent_id: str
+    booking_id: int
 
 # ==============================================================================
 # FUNCIONES AUXILIARES
@@ -247,7 +260,37 @@ async def create_booking(booking: BookingCreate, user_id: int = Depends(get_curr
         response = supabase.table("vlx_bookings").insert(booking_data).execute()
         
         if response.data and len(response.data) > 0:
-            return {"booking": response.data[0]}
+            created_booking = response.data[0]
+            
+            # Obtener email del usuario
+            customer_email = booking.customer_email
+            customer_name = booking.customer_name or "Customer"
+            
+            if not customer_email and user_id:
+                # Si está logueado, obtener email de la base de datos
+                user_response = supabase.table("users").select("email,full_name").eq("id", user_id).execute()
+                if user_response.data and len(user_response.data) > 0:
+                    customer_email = user_response.data[0].get("email")
+                    customer_name = user_response.data[0].get("full_name") or customer_name
+            
+            # Enviar email de confirmación
+            if customer_email:
+                try:
+                    email_service.send_booking_confirmation(
+                        to_email=customer_email,
+                        booking_id=created_booking["id"],
+                        customer_name=customer_name,
+                        pickup_address=booking.pickup_address,
+                        destination_address=booking.destination_address,
+                        pickup_time=booking.pickup_time,
+                        vehicle_name=booking.vehicle_name or "Standard Vehicle",
+                        price=booking.price,
+                    )
+                    print(f"✅ Email de confirmación enviado a {customer_email}")
+                except Exception as e:
+                    print(f"⚠️ Error enviando email de confirmación: {str(e)}")
+            
+            return {"booking": created_booking}
         else:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -320,14 +363,129 @@ async def get_booking(booking_id: int, user_id: int = Depends(get_current_user))
         )
 
 # ==============================================================================
-# STRIPE PAYMENTS
+# STRIPE PAYMENTS (VLX ROUTES)
 # ==============================================================================
 
-class PaymentIntentRequest(BaseModel):
-    amount: float  # Monto en dólares
-    currency: str = "usd"
-    booking_id: Optional[int] = None
-    customer_email: Optional[str] = None
+@app.get("/api/v1/vlx/payments/stripe/config")
+async def get_stripe_config():
+    """
+    Devuelve la configuración pública de Stripe
+    """
+    return {
+        "publishable_key": os.getenv("STRIPE_PUBLISHABLE_KEY"),
+        "currency": "usd"
+    }
+
+@app.post("/api/v1/vlx/payments/stripe/create-intent")
+async def create_stripe_payment_intent(payment_request: PaymentIntentRequest):
+    """
+    Crea un Payment Intent de Stripe
+    """
+    try:
+        amount_cents = int(payment_request.amount * 100)
+        
+        intent = stripe.PaymentIntent.create(
+            amount=amount_cents,
+            currency=payment_request.currency,
+            automatic_payment_methods={"enabled": True},
+            metadata={
+                "booking_id": str(payment_request.booking_id) if payment_request.booking_id else "guest",
+                "customer_email": payment_request.customer_email or "guest@vanelux.com"
+            }
+        )
+        
+        return {
+            "client_secret": intent.client_secret,
+            "payment_intent_id": intent.id
+        }
+    
+    except stripe.error.StripeError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Stripe error: {str(e)}"
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error creating payment intent: {str(e)}"
+        )
+
+@app.post("/api/v1/vlx/payments/stripe/confirm")
+async def confirm_stripe_payment(confirm_request: PaymentConfirmRequest):
+    """
+    Confirma el pago de Stripe y envía email de confirmación
+    """
+    try:
+        # Verificar el estado del Payment Intent
+        intent = stripe.PaymentIntent.retrieve(confirm_request.payment_intent_id)
+        
+        if intent.status == "succeeded":
+            # Actualizar booking
+            supabase.table("vlx_bookings").update({
+                "status": "confirmed",
+                "payment_status": "paid",
+                "payment_intent_id": confirm_request.payment_intent_id,
+                "updated_at": datetime.utcnow().isoformat()
+            }).eq("id", confirm_request.booking_id).execute()
+            
+            # Obtener datos del booking para el email
+            booking_response = supabase.table("vlx_bookings").select("*").eq("id", confirm_request.booking_id).execute()
+            
+            if booking_response.data and len(booking_response.data) > 0:
+                booking = booking_response.data[0]
+                customer_email = None
+                customer_name = "Customer"
+                
+                # Intentar obtener email del usuario
+                if booking.get("user_id"):
+                    user_response = supabase.table("users").select("email,full_name").eq("id", booking["user_id"]).execute()
+                    if user_response.data and len(user_response.data) > 0:
+                        customer_email = user_response.data[0].get("email")
+                        customer_name = user_response.data[0].get("full_name") or customer_name
+                
+                # Si no hay email de usuario, usar el del metadata de Stripe
+                if not customer_email:
+                    customer_email = intent.metadata.get("customer_email")
+                
+                # Enviar email de confirmación de pago
+                if customer_email and customer_email != "guest@vanelux.com":
+                    try:
+                        email_service.send_payment_confirmation(
+                            to_email=customer_email,
+                            booking_id=confirm_request.booking_id,
+                            customer_name=customer_name,
+                            amount=booking.get("price", 0),
+                            payment_method="Credit Card"
+                        )
+                        print(f"✅ Email de pago confirmado enviado a {customer_email}")
+                    except Exception as e:
+                        print(f"⚠️ Error enviando email de pago: {str(e)}")
+            
+            return {
+                "success": True,
+                "message": "Payment confirmed successfully",
+                "payment_intent_id": confirm_request.payment_intent_id
+            }
+        else:
+            return {
+                "success": False,
+                "message": f"Payment status: {intent.status}"
+            }
+    
+    except stripe.error.StripeError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Stripe error: {str(e)}"
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error confirming payment: {str(e)}"
+        )
+
+# ==============================================================================
+# STRIPE PAYMENTS (OLD ROUTES - DEPRECATED)
+# ==============================================================================
 
 @app.post("/api/v1/create-payment-intent")
 async def create_payment_intent(payment_request: PaymentIntentRequest):
