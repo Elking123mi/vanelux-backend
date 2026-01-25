@@ -72,6 +72,7 @@ class LoginResponse(BaseModel):
     user: dict
 
 class BookingCreate(BaseModel):
+    user_id: Optional[int] = 0
     pickup_address: str
     pickup_lat: Optional[float] = None
     pickup_lng: Optional[float] = None
@@ -230,14 +231,14 @@ async def login(credentials: LoginRequest):
 # ==============================================================================
 
 @app.post("/api/vlx/bookings")
-async def create_booking(booking: BookingCreate, user_id: int = Depends(get_current_user)):
+async def create_booking(booking: BookingCreate):
     """
-    Crea una nueva reserva para el usuario autenticado.
-    Requiere token JWT en el header: Authorization: Bearer <token>
+    Crea una nueva reserva. Permite usuarios autenticados o guests.
     """
     try:
+        # Usar user_id del payload del booking (puede ser 0 para guests)
         booking_data = {
-            "user_id": user_id,
+            "user_id": booking.user_id if hasattr(booking, 'user_id') else 0,
             "pickup_address": booking.pickup_address,
             "pickup_lat": booking.pickup_lat,
             "pickup_lng": booking.pickup_lng,
@@ -266,9 +267,9 @@ async def create_booking(booking: BookingCreate, user_id: int = Depends(get_curr
             customer_email = booking.customer_email
             customer_name = booking.customer_name or "Customer"
             
-            if not customer_email and user_id:
+            if not customer_email and booking_data.get("user_id"):
                 # Si está logueado, obtener email de la base de datos
-                user_response = supabase.table("users").select("email,full_name").eq("id", user_id).execute()
+                user_response = supabase.table("users").select("email,full_name").eq("id", booking_data["user_id"]).execute()
                 if user_response.data and len(user_response.data) > 0:
                     customer_email = user_response.data[0].get("email")
                     customer_name = user_response.data[0].get("full_name") or customer_name
