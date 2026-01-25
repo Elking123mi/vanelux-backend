@@ -6,6 +6,7 @@ Arquitectura: Igual a ConexaShip
 - Base de datos: Supabase (PostgreSQL)
 - Frontend: Flutter Web en Netlify
 - Dominio: GoDaddy → Netlify
+- Guest Checkout: Enabled (no auth required)
 """
 
 import os
