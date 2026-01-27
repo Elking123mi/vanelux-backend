@@ -236,9 +236,10 @@ async def create_booking(booking: BookingCreate):
     Crea una nueva reserva. Permite usuarios autenticados o guests.
     """
     try:
-        # Usar user_id del payload del booking (puede ser 0 para guests)
+        # Usar user_id del payload del booking (NULL para guests)
+        user_id_value = booking.user_id if (hasattr(booking, 'user_id') and booking.user_id and booking.user_id > 0) else None
         booking_data = {
-            "user_id": booking.user_id if hasattr(booking, 'user_id') else 0,
+            "user_id": user_id_value,
             "pickup_address": booking.pickup_address,
             "pickup_lat": booking.pickup_lat,
             "pickup_lng": booking.pickup_lng,
