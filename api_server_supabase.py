@@ -899,6 +899,38 @@ def create_payment_intent(payment_data: StripePaymentIntent):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.post("/api/v1/vlx/payments/stripe/create-checkout-session", status_code=status.HTTP_200_OK)
+def create_checkout_session(payment_data: StripePaymentIntent):
+    """Crear una Checkout Session de Stripe - Alias para create-intent"""
+    try:
+        # Validar monto
+        if payment_data.amount <= 0:
+            raise HTTPException(status_code=400, detail="El monto debe ser mayor a 0")
+        
+        # Convertir a centavos (Stripe usa centavos)
+        amount_cents = int(payment_data.amount * 100)
+        
+        # Crear Payment Intent en Stripe
+        intent = stripe.PaymentIntent.create(
+            amount=amount_cents,
+            currency=payment_data.currency,
+            description=payment_data.description or "Pago VaneLux",
+            automatic_payment_methods={"enabled": True}
+        )
+        
+        return {
+            "client_secret": intent.client_secret,
+            "payment_intent_id": intent.id,
+            "amount": payment_data.amount,
+            "currency": payment_data.currency,
+            "session_id": intent.id  # Para compatibilidad
+        }
+        
+    except stripe.error.StripeError as e:
+        raise HTTPException(status_code=400, detail=f"Error de Stripe: {str(e)}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.post("/api/v1/vlx/payments/stripe/confirm", status_code=status.HTTP_201_CREATED)
 def confirm_payment(
     payment_data: StripePaymentConfirm,
