@@ -97,6 +97,14 @@ class PaymentIntentRequest(BaseModel):
     booking_id: Optional[int] = None
     customer_email: Optional[str] = None
 
+class CheckoutSessionRequest(BaseModel):
+    booking_id: int
+    amount: float
+    currency: str = "usd"
+    customer_email: Optional[str] = None
+    success_url: str
+    cancel_url: str
+
 class PaymentConfirmRequest(BaseModel):
     payment_intent_id: str
     booking_id: int
@@ -410,6 +418,52 @@ async def create_stripe_payment_intent(payment_request: PaymentIntentRequest):
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Error creating payment intent: {str(e)}"
+        )
+
+@app.post("/api/v1/vlx/payments/stripe/create-checkout-session")
+async def create_checkout_session(checkout_request: CheckoutSessionRequest):
+    """
+    Crea una Checkout Session de Stripe para redirigir al usuario
+    """
+    try:
+        amount_cents = int(checkout_request.amount * 100)
+        
+        session = stripe.checkout.Session.create(
+            payment_method_types=['card'],
+            line_items=[{
+                'price_data': {
+                    'currency': checkout_request.currency,
+                    'product_data': {
+                        'name': 'VaneLux Transportation Service',
+                        'description': f'Booking #{checkout_request.booking_id}',
+                    },
+                    'unit_amount': amount_cents,
+                },
+                'quantity': 1,
+            }],
+            mode='payment',
+            success_url=checkout_request.success_url,
+            cancel_url=checkout_request.cancel_url,
+            customer_email=checkout_request.customer_email,
+            metadata={
+                'booking_id': str(checkout_request.booking_id)
+            }
+        )
+        
+        return {
+            "session_id": session.id,
+            "url": session.url
+        }
+    
+    except stripe.error.StripeError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Stripe error: {str(e)}"
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error creating checkout session: {str(e)}"
         )
 
 @app.post("/api/v1/vlx/payments/stripe/confirm")
