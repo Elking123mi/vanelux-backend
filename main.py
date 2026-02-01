@@ -427,7 +427,9 @@ async def create_checkout_session(checkout_request: CheckoutSessionRequest):
     Crea una Checkout Session de Stripe para redirigir al usuario
     """
     try:
+        print(f"🔵 Creating checkout session for booking {checkout_request.booking_id}")
         amount_cents = int(checkout_request.amount * 100)
+        print(f"🔵 Amount: ${checkout_request.amount} = {amount_cents} cents")
         
         session = stripe.checkout.Session.create(
             payment_method_types=['card'],
@@ -451,17 +453,22 @@ async def create_checkout_session(checkout_request: CheckoutSessionRequest):
             }
         )
         
+        print(f"✅ Checkout session created: {session.id}")
+        print(f"✅ Checkout URL: {session.url}")
+        
         return {
             "session_id": session.id,
             "url": session.url
         }
     
     except stripe.error.StripeError as e:
+        print(f"❌ Stripe error: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Stripe error: {str(e)}"
         )
     except Exception as e:
+        print(f"❌ Exception: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Error creating checkout session: {str(e)}"
