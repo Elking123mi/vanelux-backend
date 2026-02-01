@@ -2,10 +2,11 @@
 BACKEND VANELUX - FASTAPI + SUPABASE
 =====================================
 Arquitectura: Igual a ConexaShip
-- Backend: FastAPI en Railway
+- Backend: FastAPI en Railway  
 - Base de datos: Supabase (PostgreSQL)
 - Frontend: Flutter Web en Netlify
 - Dominio: GoDaddy → Netlify
+- Stripe Checkout: Enabled
 """
 
 import os
