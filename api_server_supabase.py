@@ -14,6 +14,7 @@ import json
 import os
 from dotenv import load_dotenv
 import stripe
+import email_service
 
 # Cargar variables de entorno
 load_dotenv()
@@ -1034,6 +1035,63 @@ def confirm_payment(
         raise HTTPException(status_code=400, detail=f"Error de Stripe: {str(e)}")
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/v1/vlx/bookings/{booking_id}/send-confirmation")
+async def send_booking_confirmation_email(booking_id: str):
+    """Enviar email de confirmación de booking después del pago exitoso"""
+    try:
+        print(f"📧 Enviando email de confirmación para booking {booking_id}")
+        
+        # Obtener datos del booking desde Supabase
+        if USE_SUPABASE:
+            result = supabase_client.table("vlx_bookings").select("*").eq("id", booking_id).execute()
+            
+            if not result.data or len(result.data) == 0:
+                raise HTTPException(status_code=404, detail="Booking no encontrado")
+            
+            booking = result.data[0]
+        else:
+            raise HTTPException(status_code=501, detail="Solo disponible con Supabase")
+        
+        # Preparar datos para el email
+        booking_data = {
+            'id': booking.get('id'),
+            'pickup_location': booking.get('pickup_location'),
+            'dropoff_location': booking.get('dropoff_location'),
+            'pickup_date': booking.get('pickup_date'),
+            'pickup_time': booking.get('pickup_time'),
+            'vehicle_type': booking.get('vehicle_type'),
+            'passengers': booking.get('passengers', 1),
+            'luggage': booking.get('luggage', 0),
+            'price': booking.get('price', 0),
+            'guest_email': booking.get('guest_email'),
+            'guest_name': f"{booking.get('guest_first_name', '')} {booking.get('guest_last_name', '')}".strip(),
+            'guest_phone': booking.get('guest_phone')
+        }
+        
+        # Enviar email de confirmación
+        email_service.send_booking_confirmation(
+            to_email=booking_data['guest_email'],
+            customer_name=booking_data['guest_name'],
+            booking_data=booking_data
+        )
+        
+        print(f"✅ Email enviado exitosamente a {booking_data['guest_email']}")
+        
+        return {
+            "message": "Email de confirmación enviado",
+            "booking_id": booking_id,
+            "email": booking_data['guest_email']
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"❌ Error enviando email: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error enviando email de confirmación: {str(e)}"
+        )
 
 if __name__ == "__main__":
     import uvicorn
