@@ -611,6 +611,14 @@ class StripePaymentConfirm(BaseModel):
     amount: float
     description: Optional[str] = None
 
+class CheckoutSessionRequest(BaseModel):
+    booking_id: str
+    amount: float
+    currency: str = "usd"
+    customer_email: str
+    success_url: str
+    cancel_url: str
+
 @app.get("/api/v1/products")
 def list_products(
     category: Optional[str] = None,
@@ -900,35 +908,55 @@ def create_payment_intent(payment_data: StripePaymentIntent):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/v1/vlx/payments/stripe/create-checkout-session", status_code=status.HTTP_200_OK)
-def create_checkout_session(payment_data: StripePaymentIntent):
-    """Crear una Checkout Session de Stripe - Alias para create-intent"""
+def create_checkout_session(payment_data: CheckoutSessionRequest):
+    """Crear una Checkout Session de Stripe para redirigir al usuario"""
     try:
+        print(f"🔵 Creating checkout session for booking {payment_data.booking_id}")
+        
         # Validar monto
         if payment_data.amount <= 0:
             raise HTTPException(status_code=400, detail="El monto debe ser mayor a 0")
         
         # Convertir a centavos (Stripe usa centavos)
         amount_cents = int(payment_data.amount * 100)
+        print(f"🔵 Amount: ${payment_data.amount} = {amount_cents} cents")
         
-        # Crear Payment Intent en Stripe
-        intent = stripe.PaymentIntent.create(
-            amount=amount_cents,
-            currency=payment_data.currency,
-            description=payment_data.description or "Pago VaneLux",
-            automatic_payment_methods={"enabled": True}
+        # Crear Checkout Session en Stripe
+        session = stripe.checkout.Session.create(
+            payment_method_types=['card'],
+            line_items=[{
+                'price_data': {
+                    'currency': payment_data.currency,
+                    'product_data': {
+                        'name': 'VaneLux Transportation Service',
+                        'description': f'Booking #{payment_data.booking_id}',
+                    },
+                    'unit_amount': amount_cents,
+                },
+                'quantity': 1,
+            }],
+            mode='payment',
+            success_url=payment_data.success_url,
+            cancel_url=payment_data.cancel_url,
+            customer_email=payment_data.customer_email,
+            metadata={
+                'booking_id': str(payment_data.booking_id)
+            }
         )
         
+        print(f"✅ Checkout session created: {session.id}")
+        print(f"✅ Checkout URL: {session.url}")
+        
         return {
-            "client_secret": intent.client_secret,
-            "payment_intent_id": intent.id,
-            "amount": payment_data.amount,
-            "currency": payment_data.currency,
-            "session_id": intent.id  # Para compatibilidad
+            "session_id": session.id,
+            "url": session.url
         }
         
     except stripe.error.StripeError as e:
+        print(f"❌ Stripe error: {str(e)}")
         raise HTTPException(status_code=400, detail=f"Error de Stripe: {str(e)}")
     except Exception as e:
+        print(f"❌ Exception: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/v1/vlx/payments/stripe/confirm", status_code=status.HTTP_201_CREATED)
