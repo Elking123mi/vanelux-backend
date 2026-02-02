@@ -1042,9 +1042,15 @@ async def send_booking_confirmation_email(booking_id: str):
     try:
         print(f"📧 Enviando email de confirmación para booking {booking_id}")
         
+        # Convertir booking_id a int para Supabase
+        try:
+            booking_id_int = int(booking_id)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="ID de booking inválido")
+        
         # Obtener datos del booking desde Supabase
         if USE_SUPABASE:
-            result = supabase_client.table("vlx_bookings").select("*").eq("id", booking_id).execute()
+            result = supabase_client.table("vlx_bookings").select("*").eq("id", booking_id_int).execute()
             
             if not result.data or len(result.data) == 0:
                 raise HTTPException(status_code=404, detail="Booking no encontrado")
@@ -1069,10 +1075,14 @@ async def send_booking_confirmation_email(booking_id: str):
             'guest_phone': booking.get('guest_phone')
         }
         
+        # Validar que el email existe
+        if not booking_data['guest_email']:
+            raise HTTPException(status_code=400, detail="Booking no tiene email de contacto")
+        
         # Enviar email de confirmación
         email_service.send_booking_confirmation(
             to_email=booking_data['guest_email'],
-            customer_name=booking_data['guest_name'],
+            customer_name=booking_data['guest_name'] or 'Cliente',
             booking_data=booking_data
         )
         
