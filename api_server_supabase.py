@@ -106,6 +106,11 @@ class BookingCreate(BaseModel):
     service_type: Optional[str] = "standard"
     is_scheduled: bool = True
     status: str = "pending"
+    # Guest booking fields
+    guest_email: Optional[str] = None
+    guest_first_name: Optional[str] = None
+    guest_last_name: Optional[str] = None
+    guest_phone: Optional[str] = None
 
 # ==================== FUNCIONES DE BASE DE DATOS ====================
 
