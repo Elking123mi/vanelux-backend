@@ -1067,11 +1067,10 @@ async def send_booking_confirmation_email(booking_id: str):
         # Preparar datos para el email
         booking_data = {
             'id': booking.get('id'),
-            'pickup_location': booking.get('pickup_location'),
-            'dropoff_location': booking.get('dropoff_location'),
-            'pickup_date': booking.get('pickup_date'),
+            'pickup_address': booking.get('pickup_address'),
+            'destination_address': booking.get('destination_address'),
             'pickup_time': booking.get('pickup_time'),
-            'vehicle_type': booking.get('vehicle_type'),
+            'vehicle_name': booking.get('vehicle_name'),
             'passengers': booking.get('passengers', 1),
             'luggage': booking.get('luggage', 0),
             'price': booking.get('price', 0),
@@ -1087,8 +1086,13 @@ async def send_booking_confirmation_email(booking_id: str):
         # Enviar email de confirmación
         email_service.send_booking_confirmation(
             to_email=booking_data['guest_email'],
+            booking_id=booking_data['id'],
             customer_name=booking_data['guest_name'] or 'Cliente',
-            booking_data=booking_data
+            pickup_address=booking_data['pickup_address'] or 'N/A',
+            destination_address=booking_data['destination_address'] or 'N/A',
+            pickup_time=booking_data['pickup_time'] or 'N/A',
+            vehicle_name=booking_data['vehicle_name'] or 'Standard',
+            price=booking_data['price']
         )
         
         print(f"✅ Email enviado exitosamente a {booking_data['guest_email']}")
