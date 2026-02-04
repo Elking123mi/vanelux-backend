@@ -7,6 +7,7 @@ Arquitectura: Igual a ConexaShip
 - Frontend: Flutter Web en Netlify
 - Dominio: GoDaddy → Netlify
 - Stripe Checkout: Enabled
+- Mailgun Emails: Configured
 """
 
 import os
