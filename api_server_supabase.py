@@ -577,6 +577,8 @@ def list_bookings(current_user: dict = Depends(get_current_user)):
 def send_booking_confirmation(booking_id: int):
     """Enviar email de confirmación de reserva (sin autenticación)"""
     try:
+        print(f"📧 Sending confirmation email for booking #{booking_id}")
+        
         # Obtener booking de la base de datos
         if USE_SUPABASE:
             response = supabase_client.table("vlx_bookings").select("*").eq("id", booking_id).execute()
@@ -594,34 +596,40 @@ def send_booking_confirmation(booking_id: int):
                 raise HTTPException(status_code=404, detail="Booking not found")
             booking = dict(booking_row)
         
-        # Obtener email (de guest o de usuario)
-        email = booking.get("guest_email")
+        # Obtener email (CORRECTO: usar customer_email, no guest_email)
+        email = booking.get("customer_email")
+        customer_name = booking.get("customer_name", "Customer")
+        
         if not email and booking.get("user_id"):
             # Buscar email del usuario
             if USE_SUPABASE:
-                user_response = supabase_client.table("users").select("email").eq("id", booking["user_id"]).execute()
+                user_response = supabase_client.table("users").select("email,full_name").eq("id", booking["user_id"]).execute()
                 if user_response.data:
                     email = user_response.data[0].get("email")
+                    customer_name = user_response.data[0].get("full_name") or customer_name
             else:
                 conn = sqlite3.connect(DB_PATH)
                 conn.row_factory = sqlite3.Row
                 cur = conn.cursor()
-                cur.execute("SELECT email FROM users WHERE id = ?", (booking["user_id"],))
+                cur.execute("SELECT email,full_name FROM users WHERE id = ?", (booking["user_id"],))
                 user_row = cur.fetchone()
                 conn.close()
                 if user_row:
                     email = user_row["email"]
+                    customer_name = user_row["full_name"] or customer_name
         
         if not email:
-            raise HTTPException(status_code=400, detail="No email found for booking")
+            print(f"❌ No email found for booking #{booking_id}")
+            raise HTTPException(status_code=400, detail=f"No customer email found for booking #{booking_id}")
         
-        # Preparar datos del email
-        guest_name = booking.get("guest_first_name", "Customer")
+        print(f"📧 Sending to: {email}")
+        
+        # Preparar datos del email (CORRECTO: usar campos reales de la base de datos)
         pickup = booking.get("pickup_address", "N/A")
         destination = booking.get("destination_address", "N/A")
-        pickup_time = booking.get("pickup_time", "N/A")
-        price = booking.get("price", 0)
-        vehicle = booking.get("vehicle_name", "Standard")
+        pickup_time = booking.get("pickup_datetime", "N/A")
+        price = booking.get("total_price", 0)
+        vehicle = booking.get("vehicle_type", "Standard Vehicle")
         passengers = booking.get("passengers", 1)
         
         # HTML del email
@@ -648,7 +656,7 @@ def send_booking_confirmation(booking_id: int):
                     <p>Booking Confirmation</p>
                 </div>
                 <div class="content">
-                    <h2>Hello {guest_name}!</h2>
+                    <h2>Hello {customer_name}!</h2>
                     <p>Thank you for booking with VaneLux. Your ride has been confirmed!</p>
                     
                     <div class="booking-details">
@@ -693,41 +701,43 @@ def send_booking_confirmation(booking_id: int):
         </html>
         """
         
-        # Enviar email via Mailgun
-        if MAILGUN_API_KEY and MAILGUN_DOMAIN:
-            # Usar MAILGUN_FROM_EMAIL directamente (ya tiene el formato correcto)
-            from_email = MAILGUN_FROM_EMAIL if MAILGUN_FROM_EMAIL else f"VaneLux <mailgun@{MAILGUN_DOMAIN}>"
-            
-            response = requests.post(
-                f"https://api.mailgun.net/v3/{MAILGUN_DOMAIN}/messages",
-                auth=("api", MAILGUN_API_KEY),
-                data={
-                    "from": from_email,
-                    "to": email,
-                    "subject": f"🚗 VaneLux Booking Confirmation #{booking_id}",
-                    "html": email_html
-                }
-            )
-            
-            if response.status_code == 200:
-                return {
-                    "success": True,
-                    "message": f"Confirmation email sent to {email}",
-                    "booking_id": booking_id
-                }
-            else:
-                raise HTTPException(
-                    status_code=500,
-                    detail=f"Failed to send email: {response.text}"
-                )
-        else:
-            # Sin Mailgun configurado, solo devolver éxito simulado
+        # Verificar si Mailgun está configurado
+        if not MAILGUN_API_KEY or not MAILGUN_DOMAIN:
+            print("⚠️ Mailgun not configured")
             return {
-                "success": True,
+                "success": False,
                 "message": f"Email service not configured (would send to {email})",
                 "booking_id": booking_id,
                 "warning": "MAILGUN_API_KEY or MAILGUN_DOMAIN not set"
             }
+        
+        # Enviar email via Mailgun
+        from_email = MAILGUN_FROM_EMAIL if MAILGUN_FROM_EMAIL else f"VaneLux <mailgun@{MAILGUN_DOMAIN}>"
+        
+        response = requests.post(
+            f"https://api.mailgun.net/v3/{MAILGUN_DOMAIN}/messages",
+            auth=("api", MAILGUN_API_KEY),
+            data={
+                "from": from_email,
+                "to": email,
+                "subject": f"🚗 VaneLux Booking Confirmation #{booking_id}",
+                "html": email_html
+            }
+        )
+        
+        if response.status_code == 200:
+            print(f"✅ Email sent successfully to {email}")
+            return {
+                "success": True,
+                "message": f"Confirmation email sent to {email}",
+                "booking_id": booking_id
+            }
+        else:
+            print(f"❌ Failed to send email: {response.text}")
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to send email: {response.text}"
+            )
             
     except HTTPException:
         raise
