@@ -695,11 +695,14 @@ def send_booking_confirmation(booking_id: int):
         
         # Enviar email via Mailgun
         if MAILGUN_API_KEY and MAILGUN_DOMAIN:
+            # Usar MAILGUN_FROM_EMAIL directamente (ya tiene el formato correcto)
+            from_email = MAILGUN_FROM_EMAIL if MAILGUN_FROM_EMAIL else f"VaneLux <mailgun@{MAILGUN_DOMAIN}>"
+            
             response = requests.post(
                 f"https://api.mailgun.net/v3/{MAILGUN_DOMAIN}/messages",
                 auth=("api", MAILGUN_API_KEY),
                 data={
-                    "from": f"VaneLux <{MAILGUN_FROM_EMAIL}>",
+                    "from": from_email,
                     "to": email,
                     "subject": f"🚗 VaneLux Booking Confirmation #{booking_id}",
                     "html": email_html
