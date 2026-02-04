@@ -35,6 +35,11 @@ SECRET_KEY = os.getenv("SECRET_KEY", "vanelux_secret_key_2025")
 ALGORITHM = "HS256"
 STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY")
 
+# Mailgun Configuration
+MAILGUN_API_KEY = os.getenv("MAILGUN_API_KEY")
+MAILGUN_DOMAIN = os.getenv("MAILGUN_DOMAIN")
+MAILGUN_FROM_EMAIL = os.getenv("MAILGUN_FROM_EMAIL")
+
 # Configurar Stripe
 stripe.api_key = STRIPE_SECRET_KEY
 
@@ -373,6 +378,90 @@ async def get_booking(booking_id: int, user_id: int = Depends(get_current_user))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Error fetching booking: {str(e)}"
+        )
+
+@app.post("/api/v1/vlx/bookings/{booking_id}/send-confirmation")
+async def send_booking_confirmation_endpoint(booking_id: int):
+    """
+    Envía email de confirmación para un booking existente.
+    NO requiere autenticación - puede ser usado por guests.
+    """
+    try:
+        # Obtener booking de la base de datos
+        response = supabase.table("vlx_bookings").select("*").eq("id", booking_id).execute()
+        
+        if not response.data or len(response.data) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Booking #{booking_id} not found"
+            )
+        
+        booking = response.data[0]
+        
+        # Obtener email del usuario o guest
+        customer_email = None
+        customer_name = "Customer"
+        
+        # Prioridad 1: Guest email (si existe)
+        if booking.get("guest_email"):
+            customer_email = booking["guest_email"]
+            if booking.get("guest_first_name") and booking.get("guest_last_name"):
+                customer_name = f"{booking['guest_first_name']} {booking['guest_last_name']}"
+            elif booking.get("guest_first_name"):
+                customer_name = booking["guest_first_name"]
+        
+        # Prioridad 2: Usuario registrado
+        elif booking.get("user_id") and booking["user_id"] > 0:
+            user_response = supabase.table("users").select("email,full_name").eq("id", booking["user_id"]).execute()
+            if user_response.data and len(user_response.data) > 0:
+                customer_email = user_response.data[0].get("email")
+                customer_name = user_response.data[0].get("full_name") or customer_name
+        
+        if not customer_email:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No email address found for this booking"
+            )
+        
+        # Verificar si Mailgun está configurado
+        if not MAILGUN_API_KEY or not MAILGUN_DOMAIN:
+            return {
+                "success": True,
+                "message": f"Email service not configured (would send to {customer_email})",
+                "booking_id": booking_id,
+                "warning": "MAILGUN_API_KEY or MAILGUN_DOMAIN not set"
+            }
+        
+        # Enviar email de confirmación
+        email_sent = email_service.send_booking_confirmation(
+            to_email=customer_email,
+            booking_id=booking_id,
+            customer_name=customer_name,
+            pickup_address=booking.get("pickup_address", "N/A"),
+            destination_address=booking.get("destination_address", "N/A"),
+            pickup_time=booking.get("pickup_time", "N/A"),
+            vehicle_name=booking.get("vehicle_name", "Standard Vehicle"),
+            price=booking.get("price", 0.0)
+        )
+        
+        if email_sent:
+            return {
+                "success": True,
+                "message": f"Confirmation email sent to {customer_email}",
+                "booking_id": booking_id
+            }
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to send email"
+            )
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error sending confirmation email: {str(e)}"
         )
 
 # ==============================================================================
