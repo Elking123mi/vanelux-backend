@@ -720,6 +720,67 @@ async def confirm_payment(payment_intent_id: str, booking_id: Optional[int] = No
         )
 
 # ==============================================================================
+# SEND EMAIL CONFIRMATION
+# ==============================================================================
+
+@app.post("/api/v1/vlx/bookings/{booking_id}/send-confirmation")
+async def send_booking_confirmation_email(booking_id: int):
+    """
+    Envía email de confirmación para un booking después del pago exitoso
+    """
+    try:
+        print(f"📧 Sending confirmation email for booking #{booking_id}")
+        
+        # Obtener los datos del booking
+        booking_response = supabase.table("vlx_bookings").select("*").eq("id", booking_id).execute()
+        
+        if not booking_response.data or len(booking_response.data) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Booking #{booking_id} not found"
+            )
+        
+        booking = booking_response.data[0]
+        customer_email = booking.get("customer_email")
+        
+        if not customer_email:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Booking #{booking_id} has no customer email"
+            )
+        
+        print(f"📧 Sending to: {customer_email}")
+        
+        # Enviar email usando Mailgun
+        result = await send_booking_confirmation(
+            to_email=customer_email,
+            booking_id=booking_id,
+            pickup_location=booking.get("pickup_address", "N/A"),
+            destination=booking.get("destination_address", "N/A"),
+            pickup_time=booking.get("pickup_datetime", "N/A"),
+            vehicle_type=booking.get("vehicle_type", "N/A"),
+            total_price=booking.get("total_price", 0),
+            customer_name=booking.get("customer_name", "Customer")
+        )
+        
+        print(f"✅ Email sent successfully to {customer_email}")
+        
+        return {
+            "success": True,
+            "message": f"Confirmation email sent to {customer_email}",
+            "booking_id": booking_id
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"❌ Error sending confirmation email: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error sending confirmation email: {str(e)}"
+        )
+
+# ==============================================================================
 # INICIO DEL SERVIDOR
 # ==============================================================================
 
