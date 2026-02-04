@@ -271,7 +271,9 @@ async def create_booking(booking: BookingCreate):
             "duration_text": booking.duration_text,
             "service_type": booking.service_type,
             "is_scheduled": booking.is_scheduled,
-            "status": "pending"
+            "status": "pending",
+            "customer_email": booking.customer_email,
+            "customer_name": booking.customer_name
         }
         
         # Insertar en Supabase
