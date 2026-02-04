@@ -21,7 +21,7 @@ from dotenv import load_dotenv
 from supabase import create_client, Client
 from passlib.context import CryptContext
 import stripe
-import email_service
+import email_service_mailgun as email_service
 
 # ==============================================================================
 # CONFIGURACIÓN
