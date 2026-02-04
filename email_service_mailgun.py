@@ -5,8 +5,14 @@ from datetime import datetime
 
 MAILGUN_API_KEY = os.getenv('MAILGUN_API_KEY')
 MAILGUN_DOMAIN = os.getenv('MAILGUN_DOMAIN')
-MAILGUN_FROM_EMAIL = os.getenv('MAILGUN_FROM_EMAIL', 'VaneLux <noreply@vane-lux.com>')
+MAILGUN_FROM_EMAIL = os.getenv('MAILGUN_FROM_EMAIL')
 MAILGUN_BASE_URL = os.getenv('MAILGUN_BASE_URL', 'https://api.mailgun.net')
+
+# Si no está configurado el FROM_EMAIL, construir uno válido con el dominio
+if not MAILGUN_FROM_EMAIL and MAILGUN_DOMAIN:
+    MAILGUN_FROM_EMAIL = f'VaneLux <mailgun@{MAILGUN_DOMAIN}>'
+elif not MAILGUN_FROM_EMAIL:
+    MAILGUN_FROM_EMAIL = 'VaneLux <noreply@sandbox.mailgun.org>'
 
 def send_email(to_email: str, subject: str, html_content: str) -> bool:
     """Envía un email usando Mailgun"""
