@@ -14,7 +14,7 @@ import json
 import os
 from dotenv import load_dotenv
 import stripe
-import email_service
+import requests
 
 # Cargar variables de entorno
 load_dotenv()
@@ -54,6 +54,11 @@ REFRESH_TOKEN_EXPIRE_DAYS = 30
 STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY", "")
 STRIPE_PUBLIC_KEY = os.getenv("STRIPE_PUBLIC_KEY", "")
 stripe.api_key = STRIPE_SECRET_KEY
+
+# Configuración de Email (Mailgun)
+MAILGUN_API_KEY = os.getenv("MAILGUN_API_KEY", "")
+MAILGUN_DOMAIN = os.getenv("MAILGUN_DOMAIN", "")
+MAILGUN_FROM_EMAIL = os.getenv("MAILGUN_FROM_EMAIL", "noreply@vanelux.com")
 
 security = HTTPBearer()
 
@@ -106,11 +111,6 @@ class BookingCreate(BaseModel):
     service_type: Optional[str] = "standard"
     is_scheduled: bool = True
     status: str = "pending"
-    # Guest booking fields
-    guest_email: Optional[str] = None
-    guest_first_name: Optional[str] = None
-    guest_last_name: Optional[str] = None
-    guest_phone: Optional[str] = None
 
 # ==================== FUNCIONES DE BASE DE DATOS ====================
 
@@ -573,6 +573,164 @@ def list_bookings(current_user: dict = Depends(get_current_user)):
     bookings = get_user_bookings(int(current_user["sub"]))
     return {"bookings": bookings}
 
+@app.post("/api/v1/vlx/bookings/{booking_id}/send-confirmation", status_code=status.HTTP_200_OK)
+def send_booking_confirmation(booking_id: int):
+    """Enviar email de confirmación de reserva (sin autenticación)"""
+    try:
+        # Obtener booking de la base de datos
+        if USE_SUPABASE:
+            response = supabase_client.table("vlx_bookings").select("*").eq("id", booking_id).execute()
+            if not response.data:
+                raise HTTPException(status_code=404, detail="Booking not found")
+            booking = response.data[0]
+        else:
+            conn = sqlite3.connect(DB_PATH)
+            conn.row_factory = sqlite3.Row
+            cur = conn.cursor()
+            cur.execute("SELECT * FROM vlx_bookings WHERE id = ?", (booking_id,))
+            booking_row = cur.fetchone()
+            conn.close()
+            if not booking_row:
+                raise HTTPException(status_code=404, detail="Booking not found")
+            booking = dict(booking_row)
+        
+        # Obtener email (de guest o de usuario)
+        email = booking.get("guest_email")
+        if not email and booking.get("user_id"):
+            # Buscar email del usuario
+            if USE_SUPABASE:
+                user_response = supabase_client.table("users").select("email").eq("id", booking["user_id"]).execute()
+                if user_response.data:
+                    email = user_response.data[0].get("email")
+            else:
+                conn = sqlite3.connect(DB_PATH)
+                conn.row_factory = sqlite3.Row
+                cur = conn.cursor()
+                cur.execute("SELECT email FROM users WHERE id = ?", (booking["user_id"],))
+                user_row = cur.fetchone()
+                conn.close()
+                if user_row:
+                    email = user_row["email"]
+        
+        if not email:
+            raise HTTPException(status_code=400, detail="No email found for booking")
+        
+        # Preparar datos del email
+        guest_name = booking.get("guest_first_name", "Customer")
+        pickup = booking.get("pickup_address", "N/A")
+        destination = booking.get("destination_address", "N/A")
+        pickup_time = booking.get("pickup_time", "N/A")
+        price = booking.get("price", 0)
+        vehicle = booking.get("vehicle_name", "Standard")
+        passengers = booking.get("passengers", 1)
+        
+        # HTML del email
+        email_html = f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <style>
+                body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
+                .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
+                .header {{ background-color: #4F46E5; color: white; padding: 20px; text-align: center; border-radius: 8px 8px 0 0; }}
+                .content {{ background-color: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }}
+                .booking-details {{ background-color: white; padding: 20px; border-radius: 8px; margin: 20px 0; }}
+                .detail-row {{ padding: 10px 0; border-bottom: 1px solid #eee; }}
+                .detail-label {{ font-weight: bold; color: #4F46E5; }}
+                .footer {{ text-align: center; margin-top: 30px; color: #666; font-size: 12px; }}
+                .button {{ display: inline-block; padding: 12px 30px; background-color: #4F46E5; color: white; text-decoration: none; border-radius: 5px; margin: 20px 0; }}
+            </style>
+        </head>
+        <body>
+            <div class="container">
+                <div class="header">
+                    <h1>🚗 VaneLux Transportation</h1>
+                    <p>Booking Confirmation</p>
+                </div>
+                <div class="content">
+                    <h2>Hello {guest_name}!</h2>
+                    <p>Thank you for booking with VaneLux. Your ride has been confirmed!</p>
+                    
+                    <div class="booking-details">
+                        <h3>📋 Booking Details #<span>{booking_id}</span></h3>
+                        <div class="detail-row">
+                            <span class="detail-label">📍 Pickup:</span> {pickup}
+                        </div>
+                        <div class="detail-row">
+                            <span class="detail-label">🎯 Destination:</span> {destination}
+                        </div>
+                        <div class="detail-row">
+                            <span class="detail-label">🕐 Pickup Time:</span> {pickup_time}
+                        </div>
+                        <div class="detail-row">
+                            <span class="detail-label">🚙 Vehicle:</span> {vehicle}
+                        </div>
+                        <div class="detail-row">
+                            <span class="detail-label">👥 Passengers:</span> {passengers}
+                        </div>
+                        <div class="detail-row">
+                            <span class="detail-label">💰 Total:</span> ${price:.2f} USD
+                        </div>
+                    </div>
+                    
+                    <p><strong>What's next?</strong></p>
+                    <ul>
+                        <li>Your driver will contact you 15 minutes before pickup</li>
+                        <li>Please be ready at the pickup location at the scheduled time</li>
+                        <li>Have a safe and comfortable journey!</li>
+                    </ul>
+                    
+                    <center>
+                        <a href="https://vane-lux.com" class="button">Visit Our Website</a>
+                    </center>
+                </div>
+                <div class="footer">
+                    <p>VaneLux Transportation Services</p>
+                    <p>Questions? Contact us at support@vanelux.com</p>
+                </div>
+            </div>
+        </body>
+        </html>
+        """
+        
+        # Enviar email via Mailgun
+        if MAILGUN_API_KEY and MAILGUN_DOMAIN:
+            response = requests.post(
+                f"https://api.mailgun.net/v3/{MAILGUN_DOMAIN}/messages",
+                auth=("api", MAILGUN_API_KEY),
+                data={
+                    "from": f"VaneLux <{MAILGUN_FROM_EMAIL}>",
+                    "to": email,
+                    "subject": f"🚗 VaneLux Booking Confirmation #{booking_id}",
+                    "html": email_html
+                }
+            )
+            
+            if response.status_code == 200:
+                return {
+                    "success": True,
+                    "message": f"Confirmation email sent to {email}",
+                    "booking_id": booking_id
+                }
+            else:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Failed to send email: {response.text}"
+                )
+        else:
+            # Sin Mailgun configurado, solo devolver éxito simulado
+            return {
+                "success": True,
+                "message": f"Email service not configured (would send to {email})",
+                "booking_id": booking_id,
+                "warning": "MAILGUN_API_KEY or MAILGUN_DOMAIN not set"
+            }
+            
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 # ==================== PRODUCTOS / INVENTARIO ====================
 
 class ProductCreate(BaseModel):
@@ -609,6 +767,14 @@ class StripePaymentIntent(BaseModel):
     currency: str = "usd"
     description: Optional[str] = None
 
+class CheckoutSessionRequest(BaseModel):
+    booking_id: int
+    amount: float
+    currency: str = "usd"
+    customer_email: Optional[str] = None
+    success_url: str
+    cancel_url: str
+
 class StripePaymentConfirm(BaseModel):
     payment_intent_id: str
     user_id: int
@@ -616,14 +782,6 @@ class StripePaymentConfirm(BaseModel):
     booking_id: Optional[int] = None
     amount: float
     description: Optional[str] = None
-
-class CheckoutSessionRequest(BaseModel):
-    booking_id: str
-    amount: float
-    currency: str = "usd"
-    customer_email: str
-    success_url: str
-    cancel_url: str
 
 @app.get("/api/v1/products")
 def list_products(
@@ -914,44 +1072,38 @@ def create_payment_intent(payment_data: StripePaymentIntent):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/v1/vlx/payments/stripe/create-checkout-session", status_code=status.HTTP_200_OK)
-def create_checkout_session(payment_data: CheckoutSessionRequest):
+def create_checkout_session(checkout_request: CheckoutSessionRequest):
     """Crear una Checkout Session de Stripe para redirigir al usuario"""
     try:
-        print(f"🔵 Creating checkout session for booking {payment_data.booking_id}")
-        
         # Validar monto
-        if payment_data.amount <= 0:
+        if checkout_request.amount <= 0:
             raise HTTPException(status_code=400, detail="El monto debe ser mayor a 0")
         
         # Convertir a centavos (Stripe usa centavos)
-        amount_cents = int(payment_data.amount * 100)
-        print(f"🔵 Amount: ${payment_data.amount} = {amount_cents} cents")
+        amount_cents = int(checkout_request.amount * 100)
         
         # Crear Checkout Session en Stripe
         session = stripe.checkout.Session.create(
             payment_method_types=['card'],
             line_items=[{
                 'price_data': {
-                    'currency': payment_data.currency,
+                    'currency': checkout_request.currency,
                     'product_data': {
                         'name': 'VaneLux Transportation Service',
-                        'description': f'Booking #{payment_data.booking_id}',
+                        'description': f'Booking #{checkout_request.booking_id}',
                     },
                     'unit_amount': amount_cents,
                 },
                 'quantity': 1,
             }],
             mode='payment',
-            success_url=payment_data.success_url,
-            cancel_url=payment_data.cancel_url,
-            customer_email=payment_data.customer_email,
+            success_url=checkout_request.success_url,
+            cancel_url=checkout_request.cancel_url,
+            customer_email=checkout_request.customer_email,
             metadata={
-                'booking_id': str(payment_data.booking_id)
+                'booking_id': str(checkout_request.booking_id)
             }
         )
-        
-        print(f"✅ Checkout session created: {session.id}")
-        print(f"✅ Checkout URL: {session.url}")
         
         return {
             "session_id": session.id,
@@ -959,10 +1111,8 @@ def create_checkout_session(payment_data: CheckoutSessionRequest):
         }
         
     except stripe.error.StripeError as e:
-        print(f"❌ Stripe error: {str(e)}")
         raise HTTPException(status_code=400, detail=f"Error de Stripe: {str(e)}")
     except Exception as e:
-        print(f"❌ Exception: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/v1/vlx/payments/stripe/confirm", status_code=status.HTTP_201_CREATED)
@@ -1040,77 +1190,6 @@ def confirm_payment(
         raise HTTPException(status_code=400, detail=f"Error de Stripe: {str(e)}")
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
-
-@app.post("/api/v1/vlx/bookings/{booking_id}/send-confirmation")
-async def send_booking_confirmation_email(booking_id: str):
-    """Enviar email de confirmación de booking después del pago exitoso"""
-    try:
-        print(f"📧 Enviando email de confirmación para booking {booking_id}")
-        
-        # Convertir booking_id a int para Supabase
-        try:
-            booking_id_int = int(booking_id)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="ID de booking inválido")
-        
-        # Obtener datos del booking desde Supabase
-        if USE_SUPABASE:
-            result = supabase_client.table("vlx_bookings").select("*").eq("id", booking_id_int).execute()
-            
-            if not result.data or len(result.data) == 0:
-                raise HTTPException(status_code=404, detail="Booking no encontrado")
-            
-            booking = result.data[0]
-        else:
-            raise HTTPException(status_code=501, detail="Solo disponible con Supabase")
-        
-        # Preparar datos para el email
-        booking_data = {
-            'id': booking.get('id'),
-            'pickup_address': booking.get('pickup_address'),
-            'destination_address': booking.get('destination_address'),
-            'pickup_time': booking.get('pickup_time'),
-            'vehicle_name': booking.get('vehicle_name'),
-            'passengers': booking.get('passengers', 1),
-            'luggage': booking.get('luggage', 0),
-            'price': booking.get('price', 0),
-            'guest_email': booking.get('guest_email'),
-            'guest_name': f"{booking.get('guest_first_name', '')} {booking.get('guest_last_name', '')}".strip(),
-            'guest_phone': booking.get('guest_phone')
-        }
-        
-        # Validar que el email existe
-        if not booking_data['guest_email']:
-            raise HTTPException(status_code=400, detail="Booking no tiene email de contacto")
-        
-        # Enviar email de confirmación
-        email_service.send_booking_confirmation(
-            to_email=booking_data['guest_email'],
-            booking_id=booking_data['id'],
-            customer_name=booking_data['guest_name'] or 'Cliente',
-            pickup_address=booking_data['pickup_address'] or 'N/A',
-            destination_address=booking_data['destination_address'] or 'N/A',
-            pickup_time=booking_data['pickup_time'] or 'N/A',
-            vehicle_name=booking_data['vehicle_name'] or 'Standard',
-            price=booking_data['price']
-        )
-        
-        print(f"✅ Email enviado exitosamente a {booking_data['guest_email']}")
-        
-        return {
-            "message": "Email de confirmación enviado",
-            "booking_id": booking_id,
-            "email": booking_data['guest_email']
-        }
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        print(f"❌ Error enviando email: {str(e)}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error enviando email de confirmación: {str(e)}"
-        )
 
 if __name__ == "__main__":
     import uvicorn
