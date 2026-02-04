@@ -244,6 +244,7 @@ async def login(credentials: LoginRequest):
 async def create_booking(booking: BookingCreate):
     """
     Crea una nueva reserva. Permite usuarios autenticados o guests.
+    NO REQUIERE AUTENTICACIÓN - Guest checkout habilitado.
     """
     try:
         # Usar user_id del payload del booking (NULL para guests)
